@@ -1,0 +1,125 @@
+pipeline {
+    agent any
+
+    environment {
+        AWS_REGION       = 'us-east-1'
+        ECR_REPO_USER    = 'autodeployx-user-service'
+        ECR_REPO_ORDER   = 'autodeployx-order-service'
+        ECS_CLUSTER      = 'autodeployx-cluster'
+    }
+
+    stages {
+
+        stage('Checkout') {
+            steps {
+                echo 'Pulling latest code from GitHub...'
+                checkout scm
+            }
+        }
+
+        stage('Install Dependencies') {
+            parallel {
+                stage('User Service') {
+                    steps {
+                        dir('microservices/user-service') {
+                            sh 'npm ci'
+                        }
+                    }
+                }
+                stage('Order Service') {
+                    steps {
+                        dir('microservices/order-service') {
+                            sh 'npm ci'
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Run Tests') {
+            parallel {
+                stage('User Service Tests') {
+                    steps {
+                        dir('microservices/user-service') {
+                            sh 'npm test'
+                        }
+                    }
+                }
+                stage('Order Service Tests') {
+                    steps {
+                        dir('microservices/order-service') {
+                            sh 'npm test'
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Build Docker Images') {
+            steps {
+                script {
+                    def version = new Date().format('yyyyMMdd-HHmmss')
+                    env.VERSION = version
+                    echo "Building version: ${version}"
+                }
+                sh "docker build -t ${ECR_REPO_USER}:${VERSION} ./microservices/user-service"
+                sh "docker build -t ${ECR_REPO_ORDER}:${VERSION} ./microservices/order-service"
+            }
+        }
+
+        stage('Push to ECR') {
+            steps {
+                sh """
+                    aws ecr get-login-password --region ${AWS_REGION} | \
+                    docker login --username AWS --password-stdin \
+                    \$(aws sts get-caller-identity --query Account --output text).dkr.ecr.${AWS_REGION}.amazonaws.com
+                """
+                sh """
+                    REGISTRY=\$(aws sts get-caller-identity --query Account --output text).dkr.ecr.${AWS_REGION}.amazonaws.com
+                    docker tag ${ECR_REPO_USER}:${VERSION} \$REGISTRY/${ECR_REPO_USER}:${VERSION}
+                    docker tag ${ECR_REPO_USER}:${VERSION} \$REGISTRY/${ECR_REPO_USER}:latest
+                    docker push \$REGISTRY/${ECR_REPO_USER}:${VERSION}
+                    docker push \$REGISTRY/${ECR_REPO_USER}:latest
+                    docker tag ${ECR_REPO_ORDER}:${VERSION} \$REGISTRY/${ECR_REPO_ORDER}:${VERSION}
+                    docker tag ${ECR_REPO_ORDER}:${VERSION} \$REGISTRY/${ECR_REPO_ORDER}:latest
+                    docker push \$REGISTRY/${ECR_REPO_ORDER}:${VERSION}
+                    docker push \$REGISTRY/${ECR_REPO_ORDER}:latest
+                """
+            }
+        }
+
+        stage('Deploy to ECS') {
+            steps {
+                sh """
+                    aws ecs update-service \
+                        --cluster ${ECS_CLUSTER} \
+                        --service user-service \
+                        --force-new-deployment \
+                        --region ${AWS_REGION}
+
+                    aws ecs update-service \
+                        --cluster ${ECS_CLUSTER} \
+                        --service order-service \
+                        --force-new-deployment \
+                        --region ${AWS_REGION}
+                """
+            }
+        }
+
+        stage('Health Check') {
+            steps {
+                sh 'bash scripts/health-check.sh'
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "Deployment SUCCESSFUL! Version: ${env.VERSION}"
+        }
+        failure {
+            echo "Deployment FAILED! Initiating rollback..."
+            sh 'bash scripts/rollback.sh latest || true'
+        }
+    }
+}

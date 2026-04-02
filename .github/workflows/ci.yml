@@ -1,0 +1,58 @@
+name: CI — Build & Test
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-user-service:
+    name: Test User Service
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        working-directory: ./microservices/user-service
+        run: npm ci
+
+      - name: Run tests
+        working-directory: ./microservices/user-service
+        run: npm test
+
+      - name: Build Docker image
+        working-directory: ./microservices/user-service
+        run: docker build -t user-service:test .
+
+  test-order-service:
+    name: Test Order Service
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        working-directory: ./microservices/order-service
+        run: npm ci
+
+      - name: Run tests
+        working-directory: ./microservices/order-service
+        run: npm test
+
+      - name: Build Docker image
+        working-directory: ./microservices/order-service
+        run: docker build -t order-service:test .

@@ -1,0 +1,24 @@
+jenkins_url: http://localhost:8080
+
+required_plugins:
+  - docker-pipeline
+  - github
+  - pipeline-aws
+  - blueocean
+
+credentials_needed:
+  - id: aws-credentials
+    type: AWS Credentials
+    description: "AWS Access Key for ECR and ECS"
+
+  - id: github-credentials
+    type: Username/Password
+    description: "GitHub Personal Access Token"
+
+pipeline_config:
+  name: DeployPilot-Pipeline
+  source: GitHub
+  repository: your-username/DeployPilot
+  branch: main
+  jenkinsfile_path: jenkins/Jenkinsfile
+  poll_scm: "H/5 * * * *"
